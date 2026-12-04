@@ -1,0 +1,369 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\graphicspath{{../Plots/}}
+\sloppy
+\setlength{\emergencystretch}{3em}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!60!black}\bfseries,
+  commentstyle=\color{green!40!black},
+  stringstyle=\color{red!50!black},
+  numbers=left, numberstyle=\tiny\color{gray},
+  frame=single, rulecolor=\color{gray!50},
+  breaklines=true, columns=fullflexible, keepspaces=true,
+  showstringspaces=false
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\ip}[2]{\langle #1, #2 \rangle}
+
+\title{Study Guide: Simulating the Eigenstate Lower Bound\\for Strang Splitting on Heisenberg Chains}
+\author{CMSC 657 Course Project}
+\date{December 3, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This guide explains the two scripts that test the lower bound from \emph{Lower Bound for Strang Splitting Error: Research Notes} (D.~Mallik): \code{Code/lower\_bound\_sim.py} and \code{Code/which\_eigenstate.py}.
+For each script it covers the mathematics being computed, a walkthrough of the code, the numerical checks that were run, the results, and the limits of what the results show.
+It ends with self-check questions and suggested extensions.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Overview}
+
+\subsection{What the code is for}
+The research notes prove a lower bound on the $r$-step Strang error
+\[
+  \mathcal{E}_r(T) = \norm{S_h^r - U(T)}, \qquad S_h = e^{-ihB/2}e^{-ihA}e^{-ihB/2},\quad U(T) = e^{-iTH},\quad h = T/r,
+\]
+that uses only \emph{one} Strang step applied to \emph{one} energy eigenstate $\psi_j$ of $H = A + B$.
+The code answers two questions numerically:
+\begin{enumerate}
+  \item \textbf{How tight is the bound?} Compare it with the exact error on Heisenberg chains (\code{lower\_bound\_sim.py}).
+  \item \textbf{Which eigenstate gives the best bound?} The notes leave this open (\code{which\_eigenstate.py}).
+\end{enumerate}
+
+\subsection{Files}
+\begin{center}
+\begin{tabular}{@{}lp{0.52\textwidth}@{}}
+\toprule
+File & Role \\
+\midrule
+\code{Code/main.py} & Existing project code; supplies the Hamiltonian builder and model list \\
+\code{Code/lower\_bound\_sim.py} & Bound vs.\ exact error; writes the plot; fixed-$h$ time sweep \\
+\code{Code/which\_eigenstate.py} & Which eigenstate maximizes the bound, for $n = 6, 8, 10$ \\
+\code{Plots/lower\_bound\_vs\_r.png} & Plot produced by \code{lower\_bound\_sim.py} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Running the scripts}
+The default \code{python3} has no NumPy. Use the \code{aris} conda environment (it has NumPy, SciPy and Matplotlib):
+\begin{lstlisting}[language=bash,numbers=none]
+~/miniconda3/envs/aris/bin/python Code/lower_bound_sim.py
+~/miniconda3/envs/aris/bin/python Code/which_eigenstate.py
+\end{lstlisting}
+Both scripts add their own folder to \code{sys.path}, so they find \code{main.py} from any working directory.
+\code{lower\_bound\_sim.py} takes well under a minute; \code{which\_eigenstate.py} takes a few minutes, mostly on the $n=10$ chains.
+
+\subsection{What is imported from \texorpdfstring{\code{main.py}}{main.py}}
+\begin{itemize}
+  \item \code{build\_heisenberg\_even\_odd(n, Jx, Jy, Jz)} returns $(A, B)$: the open-boundary Heisenberg chain
+    $H = \sum_{j=1}^{n-1} (J_x X_jX_{j+1} + J_y Y_jY_{j+1} + J_z Z_jZ_{j+1})$ (Pauli matrices, no $1/4$),
+    split into odd bonds $(1,2),(3,4),\dots$ in $A$ and even bonds $(2,3),(4,5),\dots$ in $B$.
+    Terms inside $A$ commute with each other, and likewise inside $B$.
+  \item \code{MODELS}: XXX $(1,1,1)$, XXZ $(1,1,1.5)$, XYZ $(1,1.2,1.5)$.
+  \item \code{Z}, \code{I} (Pauli $Z$ and identity) and \code{two\_site\_operator}; the last is imported by \code{which\_eigenstate.py} but not used.
+\end{itemize}
+
+%======================================================================
+\section{The mathematics being computed}
+
+\subsection{The bound in one page}
+Pick a normalized eigenstate $H\psi_j = E_j\psi_j$, so $U(T)\psi_j = e^{-iTE_j}\psi_j$. Define the phase-corrected overlaps
+\[
+  a_m = e^{imhE_j}\ip{\psi_j}{S_h^m\psi_j}, \qquad a_0 = 1,
+\]
+and the one-step state error
+\[
+  \delta = \norm{(S_h - U(h))\psi_j}, \qquad \delta^2 = 2 - 2\operatorname{Re} a_1.
+\]
+The notes show:
+\begin{enumerate}[label=(\roman*)]
+  \item $\mathcal{E}_r(T) \ge \norm{(S_h^r - U(T))\psi_j}$, because the operator norm is a supremum over states.
+  \item $\norm{(S_h^r - U(T))\psi_j}^2 = 2 - 2\operatorname{Re} a_r$, and $\operatorname{Re} a_r \le 1 - \tfrac12|1-a_r|^2$.
+  \item Each step changes the overlap by nearly the same amount: $|(a_{m+1}-a_m) - (a_1 - 1)| \le m\delta^2$ (Cauchy--Schwarz plus the triangle inequality).
+  \item Summing over $m$: $|a_r - 1 - r(a_1-1)| \le \tfrac{r(r-1)}{2}\delta^2$, hence
+\end{enumerate}
+\begin{equation}\label{eq:bound}
+  \boxed{\;\mathcal{E}_r(T) \;\ge\; \Bigl[\, r\,|a_1 - 1| - r(r-1)\,(1 - \operatorname{Re} a_1) \,\Bigr]_+ \;}
+\end{equation}
+where $[x]_+ = \max\{0,x\}$. The bound is \textbf{non-asymptotic}: it holds for every $h$, $r$ and $j$, with no expansion in small $h$.
+
+\subsection{How to read the two terms}
+\begin{itemize}
+  \item $r|a_1 - 1|$ is the \emph{coherent} part: what the error would be if every step pushed the overlap in the same direction by the same amount. It grows like $r$.
+  \item $r(r-1)(1-\operatorname{Re} a_1) = \tfrac{r(r-1)}{2}\delta^2$ is a \emph{penalty} for how much the per-step change can drift. It grows like $r^2$.
+\end{itemize}
+For small $h$ one finds (Section~\ref{sec:c3}) $|a_1 - 1| = O(h^3)$ and $\delta^2 = O(h^6)$, so at fixed $T = rh$ the first term is $O(Th^2)$ and the penalty is $O(T^2h^4)$: the bound has the same $1/r^2$ scaling as the true error.
+At fixed $h$ and growing $T$, however, the penalty eventually dominates and the bound becomes weak.
+
+\subsection{Symbols and variables}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Notes & Code & Meaning \\
+\midrule
+$h = T/r$ & \code{h} & step size \\
+$S_h$ & \code{S} & one Strang step ($2^n\times 2^n$ matrix) \\
+$S_h^r$ & \code{Sr} & $r$ Strang steps \\
+$U(T)$ & \code{UT} & exact evolution \\
+$E_j$, $\psi_j$ & \code{E[j]}, \code{V[:, j]} & eigenvalues and eigenvectors of $H$ (columns of \code{V}) \\
+$a_1$ & \code{a1} & vector of $a_1$ values, one entry per eigenstate \\
+$\delta^2$ & \code{delta2} & $2 - 2\operatorname{Re}a_1$ \\
+bound \eqref{eq:bound} & \code{lb} & vector of bounds, one per eigenstate \\
+$\norm{(S_h^r - U(T))\psi_j}$ & \code{state\_err} & exact error on each eigenstate \\
+$\mathcal{E}_r(T)$ & \code{true\_err} & exact operator-norm error \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%======================================================================
+\section{Walkthrough: \texorpdfstring{\code{lower\_bound\_sim.py}}{lower\_bound\_sim.py}}
+
+\subsection{The core function \texorpdfstring{\code{analyze}}{analyze}}
+\begin{lstlisting}[firstnumber=8]
+def analyze(A, B, T, r):
+    H = A + B; E, V = eigh(H); h = T / r
+    S = expm(-0.5j*h*B) @ expm(-1j*h*A) @ expm(-0.5j*h*B)
+    Sr = np.linalg.matrix_power(S, r); UT = expm(-1j*T*H)
+    true_err = norm(Sr - UT, 2)
+    SV = S @ V; SrV = Sr @ V
+    a1 = np.exp(1j*h*E) * np.einsum("ij,ij->j", V.conj(), SV)
+    delta2 = 2 - 2*a1.real
+    lb = np.maximum(0, r*np.abs(a1-1) - r*(r-1)*(1-a1.real))
+    state_err = norm(SrV - V*np.exp(-1j*T*E), axis=0)
+    j = np.argmax(lb)
+    return true_err, state_err.max(), lb[j], j, lb, state_err
+\end{lstlisting}
+
+\paragraph{Line 9: diagonalize.}
+\code{scipy.linalg.eigh} is the Hermitian eigensolver. It returns real eigenvalues \code{E} in ascending order (so \code{j = 0} is the ground state) and orthonormal eigenvectors as the \emph{columns} of \code{V}.
+
+\paragraph{Line 10: one Strang step.}
+Three dense matrix exponentials, multiplied in the order $e^{-ihB/2}e^{-ihA}e^{-ihB/2}$. In Python, \code{0.5j} is the complex number $0.5i$.
+
+\paragraph{Line 11: $r$ steps and exact evolution.}
+\code{matrix\_power} uses repeated squaring, so it costs about $\log_2 r$ matrix products rather than $r$.
+
+\paragraph{Line 12: the true error.}
+\code{norm(M, 2)} on a matrix is the \emph{spectral} norm (largest singular value), which is the operator norm $\mathcal{E}_r(T)$. Without the \code{2} it would be the Frobenius norm, which is a different quantity.
+
+\paragraph{Line 14: all $a_1$ values at once.}
+The expression \code{np.einsum("ij,ij->j", V.conj(), SV)} computes, for every column $j$,
+$\sum_i \overline{V_{ij}}\,(SV)_{ij} = \ip{\psi_j}{S_h\psi_j}$.
+That is the diagonal of $V^\dagger S_h V$, without forming the full product. Multiplying by \code{np.exp(1j*h*E)} applies the phase $e^{ihE_j}$ entry by entry.
+
+\paragraph{Line 16: the bound.}
+This is equation~\eqref{eq:bound} applied to every eigenstate in one vector expression; \code{np.maximum(0, $\cdot$)} implements $[\cdot]_+$.
+Note the penalty is written as $r(r-1)(1-\operatorname{Re}a_1)$, which equals $\tfrac{r(r-1)}{2}\delta^2$.
+
+\paragraph{Line 17: exact error on each eigenstate.}
+\code{V*np.exp(-1j*T*E)} uses broadcasting: the length-$d$ vector multiplies each \emph{column} $j$ by $e^{-iTE_j}$, giving $U(T)V$ without another matrix exponential. \code{norm(..., axis=0)} takes the vector norm of each column.
+
+\paragraph{Line 18: the best eigenstate.}
+Every entry of \code{lb} is a valid lower bound, so their maximum is also one. Picking the largest is legitimate, not hindsight.
+
+\paragraph{Unused value.} \code{delta2} (line 15) is computed but not used; the bound uses \code{1-a1.real} directly.
+
+\subsection{The main script}
+\begin{itemize}
+  \item \textbf{Parameters} (line 21): $n = 8$ spins ($d = 256$), $T = 1$.
+  \item \textbf{Step counts} (line 26): \code{np.unique(np.logspace(0, 2.5, 20).astype(int))} gives 20 log-spaced values from $1$ to $10^{2.5}\approx 316$; truncating to integers creates duplicates at small $r$, and \code{unique} removes them, leaving 18 values.
+  \item \textbf{Table and plot} (lines 24--37): for each model, print $r$, the true error, the largest eigenstate error, the best bound, their ratio and the winning index $j^*$; plot three curves on log--log axes.
+  \item \textbf{Masking} (line 34): \code{np.where(lb > 0, lb, np.nan)} hides zero bounds, since $\log 0$ cannot be drawn. (No bound was zero in the final run.)
+  \item \textbf{Saving} (line 37): the figure goes to \code{Plots/lower\_bound\_vs\_r.png}, found relative to the script's own folder (\code{HERE}).
+  \item \textbf{Time sweep} (lines 39--44): XXX only, fixed $h = 0.1$, $r \in \{1,2,5,\dots,200\}$, so $T = 0.1r$ goes up to $20$.
+\end{itemize}
+
+\subsection{The plot}
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{lower_bound_vs_r.png}
+  \caption{$n = 8$, $T = 1$. Black: exact $\norm{S_h^r - U(T)}$. Blue dashed: largest error over eigenstates. Red: best eigenstate bound \eqref{eq:bound}.}
+  \label{fig:plot}
+\end{figure}
+
+How to read Figure~\ref{fig:plot}:
+\begin{itemize}
+  \item \textbf{Slope $-2$} on log--log axes means the error falls as $1/r^2$, the expected rate for a second-order formula. For $r \gtrsim 10$ the red curve has the same slope.
+  \item A \textbf{constant vertical gap} on a log scale means a constant \emph{ratio}. For large $r$ the bound is $0.84$--$0.90$ of the true error.
+  \item \textbf{Black and blue nearly coincide}: restricting to eigenstates loses only about 9\%.
+  \item \textbf{Flat near 2 at $r = 1$--$3$}: $2$ is the largest possible distance between two unitaries (the simulation is completely wrong). The bound is weak there.
+\end{itemize}
+
+%======================================================================
+\section{Walkthrough: \texorpdfstring{\code{which\_eigenstate.py}}{which\_eigenstate.py}}
+
+\subsection{Helpers}
+\begin{lstlisting}[firstnumber=8]
+def Sz_tot(n):
+    return sum(reduce(np.kron, [Z if k == j else I for k in range(n)]) for j in range(n)) / 2
+\end{lstlisting}
+Builds $S^z_{\text{tot}} = \tfrac12\sum_j Z_j$. For each site $j$ it makes the list $[I,\dots,Z,\dots,I]$ and folds it into one $2^n\times 2^n$ matrix with \code{reduce(np.kron, ...)}.
+
+\begin{lstlisting}[firstnumber=11]
+def bounds(A, B, E, V, T, r):
+    ...
+    return np.maximum(0, r*np.abs(a1-1) - r*(r-1)*(1-a1.real))
+\end{lstlisting}
+The same bound as \code{analyze}, but it takes the eigenpairs as input instead of recomputing them, and skips the expensive $r$-step error.
+
+\begin{lstlisting}[firstnumber=17]
+def C3(A, B):
+    c = lambda X, Y: X@Y - Y@X
+    return -c(A, c(A, B))/24 + c(B, c(B, A))/12
+\end{lstlisting}
+The leading third-order error operator of the symmetric BCH expansion of a Strang step, with the same definition as \code{compute\_commutator\_metrics} in \code{main.py}. It is used only for comparison (Section~\ref{sec:c3}), never to choose the eigenstate.
+
+\subsection{Main loop}
+For each $n \in \{6, 8, 10\}$ and each model:
+\begin{enumerate}
+  \item \textbf{Line 26: break degeneracies.} Diagonalize $H + 10^{-9}S^z_{\text{tot}}$ instead of $H$, then recompute energies as $E_j = \ip{\psi_j}{H\psi_j}$ to remove the shift.
+    Why: when an energy level is degenerate, any orthonormal basis of it is a valid set of eigenvectors, and the bound depends on which one the solver returns. The tiny $S^z$ term makes the choice reproducible (eigenvectors with definite $S^z$ in XXX and XXZ, where $[H, S^z_{\text{tot}}] = 0$).
+    \emph{Caveat:} in XYZ, $S^z_{\text{tot}}$ does not commute with $H$, so the printed \code{Sz} is only an expectation value, not a quantum number. The $10^{-9}$ shift is far below every energy gap, so the eigenvectors are otherwise unchanged.
+  \item \textbf{Lines 27--29:} record $\langle S^z\rangle$, $|\langle C_3\rangle|$ and the degeneracy of each level (energies rounded to 8 decimals and compared).
+  \item \textbf{Lines 32--37:} for seven $(T, r)$ pairs, rank the eigenstates by their bound with \code{np.argsort(-lb)}, and print the winner, its energy rank, $S^z$ and degeneracy, plus the runner-up and the ratio runner-up/winner. A ratio of exactly $1.000$ means the runner-up is a degenerate partner of the winner.
+\end{enumerate}
+
+%======================================================================
+\section{Results}
+
+\subsection{Tightness at \texorpdfstring{$T = 1$}{T = 1} (\code{lower\_bound\_sim.py}, \texorpdfstring{$n = 8$}{n = 8})}
+Bound divided by true error:
+\begin{center}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & $r = 4$ & $r = 11$ & $r = 51$ & $r = 316$ \\
+\midrule
+XXX & 0.43 & 0.76 & 0.84 & 0.84 \\
+XXZ & 0.30 & 0.75 & 0.88 & 0.89 \\
+XYZ & 0.25 & 0.73 & 0.89 & 0.90 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Fitted log--log slopes for $r \ge 20$: true error $-2.001$ in all three models; bound $-1.992$ (XXX), $-1.986$ (XXZ), $-1.983$ (XYZ).
+
+\subsection{Long times at fixed \texorpdfstring{$h = 0.1$}{h = 0.1} (XXX)}
+\begin{center}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+$T$ & 0.1 & 0.2 & 0.5 & 1 & 2 & 5 & 10 & 20 \\
+\midrule
+bound / true & 0.37 & 0.40 & 0.64 & 0.75 & 0.69 & 0.32 & 0.12 & 0.11 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The penalty grows like $r^2$ and the useful term like $r$, so at fixed $h$ the bound fades for long times.
+
+\subsection{Which eigenstate wins (\code{which\_eigenstate.py})}
+\begin{itemize}
+  \item \textbf{$T = 1$, $r \ge 8$:} the \emph{ground state} wins in all 9 chains ($n = 6, 8, 10$; three models), ahead of the runner-up by 10--30\%. The ground state is non-degenerate in every chain, so this does not depend on the basis choice.
+  \item \textbf{$r = 2$--$4$:} usually a mid-spectrum excited state wins, with the runner-up within 1--8\%. The winner changes with $n$ and model.
+  \item \textbf{$T = 5, 10$:} excited states win by less than 1\%, often inside a degenerate level. The bound is weak here anyway ($\approx 0.1$ of the true error).
+  \item The highest-energy state never wins. In XXX it is a fully aligned state on which $S_h$ is \emph{exact}, so its bound is $0$.
+\end{itemize}
+
+\subsection{Why the ground state: the \texorpdfstring{$C_3$}{C3} connection}\label{sec:c3}
+For small $h$, $1 - a_1 \approx i h^3\ip{\psi_j}{C_3\psi_j}$ up to sign, so the bound tends to $T h^2 |\ip{\psi_j}{C_3\psi_j}|$, and the best eigenstate is the one with the largest $|\langle C_3\rangle|$. In all 9 chains that is the ground state.
+Check: $n = 8$ XXX at $r = 200$ gives $Th^2|\langle C_3\rangle_0| = 1.687\times10^{-4}$, and the computed bound is $1.687\times10^{-4}$.
+
+\medskip
+\noindent\textbf{Important:} this is an \emph{asymptotic} (BCH) statement, not part of the rigorous bound. Comparing the exact $|a_1 - 1|$ with $h^3|\langle C_3\rangle_0|$ for $n = 8$:
+\begin{center}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+$h$ & XXX rel.\ error & XXZ rel.\ error & XYZ rel.\ error \\
+\midrule
+0.5 & 0.6\% & 20\% (overestimate) & 33\% (overestimate) \\
+0.25 & 13\% & 14\% & 14\% \\
+0.125 & 5\% & 7\% & 7\% \\
+0.0156 & 0.1\% & 0.1\% & 0.1\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+The relative error shrinks like $h^2$ (absolute error $O(h^5)$, as expected from the symmetric BCH expansion, which has only odd powers). At large $h$ the approximation can \emph{overestimate}, so substituting it into the bound could make the ``bound'' exceed the true error. To use $C_3$ rigorously one needs an explicit remainder, $|a_1 - 1| \ge h^3|\langle C_3\rangle| - R_5h^5$, with $R_5$ built from fifth-order nested commutators.
+
+%======================================================================
+\section{Numerical checks}
+These were run separately to make sure the plot is not a numerical artifact.
+\begin{enumerate}
+  \item \textbf{Validity everywhere.} For all 256 eigenstates at all 18 values of $r$, the bound was compared with that state's exact error. It never exceeded it beyond about $10^{-12}$.
+    The only near-violations came from states where $S_h$ is exact (in XXX, the $E = 7$ aligned states). There both sides are $0$ and both come out at rounding level, $10^{-15}$ to $10^{-12}$.
+  \item \textbf{True error, two ways.} \code{matrix\_power} with \code{expm(-1j*T*H)} and the spectral norm, versus repeated multiplication with $U$ built from eigenvalues and the largest singular value from an SVD. They agree to $10^{-10}$ relative error or better.
+  \item \textbf{Cancellation in the penalty.} At $r = 316$, $1 - \operatorname{Re}a_1 \sim 10^{-14}$, so computing it as $2 - 2\operatorname{Re}a_1$ could lose digits. Recomputing $\delta^2 = \norm{S_h\psi_j - e^{-ihE_j}\psi_j}^2$ directly changes the penalty by at most $3\times10^{-10}$, about $10^5$ times smaller than the plotted values.
+\end{enumerate}
+
+%======================================================================
+\section{Limitations}
+\begin{itemize}
+  \item \textbf{Needs exact eigenstates.} Full diagonalization of a $2^n\times2^n$ matrix costs $O(8^n)$ time and $O(4^n)$ memory: easy at $n = 10$, impractical past about $n = 14$ (one complex $2^{14}\times2^{14}$ matrix is 4\,GB).
+  \item \textbf{One size and one time in the plot.} $n = 8$, $T = 1$ only; how the ratio changes with $n$ has not been checked.
+  \item \textbf{Weak for few steps and long times} (Section 5).
+  \item \textbf{Degenerate levels not optimized.} Within a degenerate level, a better combination of eigenvectors could give a larger bound than any vector the code tried. This matters only for the excited-state winners.
+  \item \textbf{Inefficiency.} \code{analyze} re-diagonalizes $H$ for every $r$, although $H$ does not change. Harmless at $n = 8$.
+\end{itemize}
+
+%======================================================================
+\section{Self-check questions}
+\begin{enumerate}
+  \item Why may the code take the \emph{maximum} of the bound over eigenstates without breaking rigor?
+  \item What would change if line 12 used \code{norm(Sr - UT)} without the \code{2}?
+  \item What does \code{np.einsum("ij,ij->j", V.conj(), S @ V)} compute, and why not \code{V.conj().T @ S @ V}?
+  \item Why does \code{V*np.exp(-1j*T*E)} equal $U(T)V$?
+  \item Which term of the bound grows like $r$ and which like $r^2$? What does that imply at fixed $h$ and growing $T$?
+  \item Why can the bound depend on which eigenvectors the solver returns? How does \code{which\_eigenstate.py} make the choice reproducible, and why does that fail to give a true quantum number in XYZ?
+  \item Why does the fully aligned state in XXX give a bound of exactly $0$?
+  \item Why is $Th^2|\langle C_3\rangle|$ not a valid replacement for the bound at $h = 0.5$?
+  \item The bound has slope $-1.99$ and the true error $-2.00$. What does that say about their ratio as $r$ grows?
+\end{enumerate}
+
+\subsection*{Answers}
+\begin{enumerate}
+  \item Each eigenstate's value is itself a valid lower bound on $\mathcal{E}_r(T)$, and the maximum of valid lower bounds is a valid lower bound.
+  \item It would compute the Frobenius norm, which is at least the operator norm and can be up to $\sqrt{d}$ times larger, so the ``true error'' would be wrong.
+  \item The diagonal entries $\ip{\psi_j}{S_h\psi_j}$. The full product also computes all $d^2$ off-diagonal entries, which are never used.
+  \item Broadcasting multiplies column $j$ by $e^{-iTE_j}$, and $U(T)\psi_j = e^{-iTE_j}\psi_j$.
+  \item $r|a_1-1|$ grows like $r$; $r(r-1)(1-\operatorname{Re}a_1)$ like $r^2$. At fixed $h$, $r = T/h$, so the penalty eventually wins and the bound goes to $0$.
+  \item In a degenerate level any orthonormal basis is valid, but $a_1$ is not basis-independent because $S_h$ does not commute with $H$. Adding $10^{-9}S^z_{\text{tot}}$ selects eigenvectors with definite $S^z$ when $[H, S^z_{\text{tot}}] = 0$, which holds in XXX and XXZ but not XYZ.
+  \item It is an eigenstate of every bond term, so $A$, $B$ and $H$ act on it by scalars and $S_h\psi = U(h)\psi$ exactly; $a_1 = 1$.
+  \item At $h = 0.5$ it overestimates $|a_1 - 1|$ by up to 33\% (XYZ), so the result could exceed the true error.
+  \item The ratio bound/true still grows slowly, so the bound is getting (slightly) tighter, not looser, as $r$ grows.
+\end{enumerate}
+
+%======================================================================
+\section{Suggested extensions}
+\begin{enumerate}
+  \item \textbf{Size scaling:} repeat the $T = 1$ sweep for $n = 4,\dots,12$ and plot the large-$r$ ratio against $n$.
+  \item \textbf{Upper bound on the same plot:} add the Childs et al.\ commutator bound, already computed in \code{main.py}, so the true error is shown between the two bounds.
+  \item \textbf{Rigorous $C_3$ version:} derive $R_5$ and test $|a_1 - 1| \ge h^3|\langle C_3\rangle| - R_5h^5$ numerically.
+  \item \textbf{Degenerate levels:} maximize the bound over unit vectors inside a degenerate level and see how much it improves the excited-state winners.
+  \item \textbf{Long times:} tighten the step $\norm{v_0 - v_m} \le m\delta$ in the derivation, which treats the kets as drifting steadily when they mostly circle in a small region.
+\end{enumerate}
+
+\end{document}
